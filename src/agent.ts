@@ -1,6 +1,11 @@
 import OpenAI from "openai";
 import { executeTool, toolDefinitions, toOpenAITools } from "./tools.js";
-import { buildDefaultSystemPrompt, buildUserContextReminder } from "./systemPrompt.js";
+import {
+  buildDefaultSystemPrompt,
+  buildUserContextReminder,
+} from "./systemPrompt.js";
+import { randomUUID } from "node:crypto";
+import { saveSession } from "./session.js";
 
 export type AgentEvent =
   | {
@@ -15,10 +20,12 @@ export type AgentEvent =
       name: string;
       result: string;
     };
-
+export type Message = OpenAI.Chat.Completions.ChatCompletionMessageParam;
 export type AgentEventHandler = (event: AgentEvent) => void;
 
 export interface Agent {
+  readonly sessionId: string;
+  loadHistory(history: Message[]): void;
   respond(
     message: string,
     onEvent?: AgentEventHandler,
@@ -83,14 +90,19 @@ const request = async (
   return message as OpenAI.Chat.Completions.ChatCompletionMessage;
 };
 
-export function createExampleAgent(): Agent {
-  const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
+export function createAgent(): Agent {
+  const sessionId = randomUUID();
+  let messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
     {
       role: "system",
       content: buildDefaultSystemPrompt(),
     },
   ];
   return {
+    sessionId,
+    loadHistory(history) {
+      messages = [...history];
+    },
     async respond(message, onEvent, signal) {
       if (message === "foo") {
         return {
@@ -152,6 +164,7 @@ export function createExampleAgent(): Agent {
             });
           }
         } else {
+          saveSession(sessionId, messages);
           return response;
         }
       }

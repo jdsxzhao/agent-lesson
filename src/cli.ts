@@ -1,13 +1,31 @@
 #!/usr/bin/env node
 
-import { createExampleAgent } from "./agent.js";
-import { runSession } from "./session.js";
+import { createAgent } from "./agent.js";
+import { getLatestSessionId, loadSession, runSession } from "./session.js";
 
 try {
+  const agent = createAgent();
+  const argv = process.argv.slice(2);
+  const resumeIndex = argv.indexOf("--resume");
+  const next = resumeIndex !== -1 ? argv[resumeIndex + 1] : undefined;
+
+  const sessionId = next?.startsWith("--")
+    ? undefined
+    : !!next
+      ? next
+      : getLatestSessionId();
+
+  if (resumeIndex !== -1 && sessionId) {
+    const saved = loadSession(sessionId);
+    if (saved) {
+      agent.loadHistory(saved as any);
+      console.log(`(resumed ${saved.length} messages)`);
+    }
+  }
   await runSession({
     input: process.stdin,
     output: process.stdout,
-    agent: createExampleAgent(),
+    agent,
   });
 } catch (error) {
   const detail = error instanceof Error ? error.message : String(error);
