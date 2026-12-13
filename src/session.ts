@@ -115,10 +115,16 @@ export async function runSession({
 
       try {
         currentRequest = new AbortController();
+        let printedText = false;
+
         const response = await agent.respond(
           message,
           (event) => {
             switch (event.type) {
+              case "text_delta":
+                output.write(event.text);
+                printedText = true;
+                break;
               case "tool_call":
                 output.write(
                   `\n[tool] ${event.name}\n` + `[args] ${event.arguments}\n`,
