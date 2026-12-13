@@ -1,10 +1,16 @@
 import { exec as execCallback } from "node:child_process";
 import * as fs from "node:fs/promises";
+import { basename, dirname, resolve } from "node:path";
 import { promisify } from "node:util";
 import fg from "fast-glob";
 
 import type Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
+import {
+  getMemoryDir,
+  MEMORY_INDEX_FILENAME,
+  updateMemoryIndex,
+} from "./memory.js";
 
 const exec = promisify(execCallback);
 
@@ -249,7 +255,15 @@ const readFile = async (toolArguments: string): Promise<string> => {
 
 const writeFile = async (toolArguments: string): Promise<string> => {
   const { file_path, content } = JSON.parse(toolArguments);
+  await fs.mkdir(dirname(file_path), { recursive: true });
   await fs.writeFile(file_path, content);
+  if (
+    resolve(dirname(file_path)) === resolve(getMemoryDir()) &&
+    file_path.endsWith(".md") &&
+    basename(file_path) !== MEMORY_INDEX_FILENAME
+  ) {
+    updateMemoryIndex();
+  }
   return `File ${file_path} written successfully`;
 };
 
