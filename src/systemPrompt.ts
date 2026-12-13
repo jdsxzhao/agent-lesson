@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { resolveIncludes } from "./prompt.js";
+import { buildMemoryPromptSection } from "./memory.js";
 import { execSync } from "node:child_process";
 import * as os from "node:os";
 
@@ -59,10 +60,11 @@ export function buildDynamicSystemContext(): string {
     process.platform === "win32"
       ? process.env.ComSpec || "cmd.exe"
       : process.env.SHELL || "/bin/sh";
-  return `# Environment
+  const environment = `# Environment
 Working directory: ${process.cwd()}
 Platform: ${platform}
 Shell: ${shell}${getGitContext()}`;
+  return [environment, buildMemoryPromptSection()].join("\n\n");
 }
 
 // AGENTS.md + 日期：包成 <system-reminder>，由 agent 注入第一条 user 消息

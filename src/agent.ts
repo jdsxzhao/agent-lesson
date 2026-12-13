@@ -7,6 +7,14 @@ import {
 import { randomUUID } from "node:crypto";
 import { saveSession } from "./session.js";
 import { checkPermission } from "./permissions.js";
+import {
+  formatMemoriesForInjection,
+  MAX_SESSION_MEMORY_BYTES,
+  type MemoryPrefetch,
+  type RelevantMemory,
+  type SideQueryFn,
+  startMemoryPrefetch,
+} from "./memory.js";
 
 export type AgentEvent =
   | {
@@ -116,8 +124,39 @@ const request = async (
   // return message as OpenAI.Chat.Completions.ChatCompletionMessage;
 };
 
-export function createAgent(): Agent {
+export interface CreateAgentOptions {
+  sideQuery?: SideQueryFn;
+  isSubAgent?: boolean;
+}
+
+const createDefaultSideQuery = (): SideQueryFn | null => {
+  const apiKey = process.env.API_KEY?.trim();
+  if (!apiKey) return null;
+
+  const client = new OpenAI({
+    apiKey,
+    baseURL: "https://api.deepseek.com/v1",
+  });
+
+  return async (systemPrompt, userMessage, signal) => {
+    const completion = await client.chat.completions.create(
+      {
+        model: "deepseek-flash",
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userMessage },
+        ],
+      },
+      { signal },
+    );
+    return completion.choices[0]?.message?.content ?? "";
+  };
+};
+
+export function createAgent(options: CreateAgentOptions = {}): Agent {
   const sessionId = randomUUID();
+  const alreadySurfacedMemories = new Set<string>();
+  let sessionMemoryBytes = 0;
   let messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
     {
       role: "system",
@@ -146,8 +185,47 @@ export function createAgent(): Agent {
         : message;
 
       messages.push({ role: "user", content });
+
+      // 用户消息进入后立即异步启动语义记忆预取，不阻塞第一次主模型调用。
+      let memoryPrefetch: MemoryPrefetch | null = null;
+      if (!options.isSubAgent) {
+        const sideQuery = options.sideQuery ?? createDefaultSideQuery();
+        if (sideQuery) {
+          memoryPrefetch = startMemoryPrefetch(
+            message,
+            sideQuery,
+            alreadySurfacedMemories,
+            sessionMemoryBytes,
+            signal,
+          );
+        }
+      }
+
       while (true) {
         signal?.throwIfAborted();
+
+        // 每次 API 调用前做非阻塞轮询：若预取已完成则注入记忆，否则跳过留待下一轮检查。
+        if (memoryPrefetch && memoryPrefetch.settled && !memoryPrefetch.consumed) {
+          memoryPrefetch.consumed = true;
+          const memories = await memoryPrefetch.promise;
+          const toInject: RelevantMemory[] = [];
+          for (const m of memories) {
+            const bytes = Buffer.byteLength(m.content, "utf-8");
+            if (sessionMemoryBytes + bytes > MAX_SESSION_MEMORY_BYTES) {
+              continue;
+            }
+            alreadySurfacedMemories.add(m.path);
+            sessionMemoryBytes += bytes;
+            toInject.push(m);
+          }
+          if (toInject.length > 0) {
+            messages.push({
+              role: "user",
+              content: formatMemoriesForInjection(toInject),
+            });
+          }
+        }
+
         const response = await request(messages,onEvent, signal);
         // 必须把包含 tool_calls 的 assistant 消息放回历史
         messages.push({

@@ -1,6 +1,7 @@
 import { createInterface } from "node:readline";
 
 import type { Agent } from "./agent.js";
+import { listMemories } from "./memory.js";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -107,6 +108,21 @@ export async function runSession({
       if (EXIT_COMMANDS.has(message.toLowerCase())) {
         writeGoodbye();
         break;
+      }
+      if (message === "/memory") {
+        const memories = listMemories();
+        if (memories.length === 0) {
+          output.write("No memories saved yet.\n\n");
+        } else {
+          output.write(`${memories.length} memories:\n`);
+          for (const m of memories) {
+            const desc = m.description ? ` — ${m.description}` : "";
+            output.write(`  [${m.type}] ${m.name}${desc}\n`);
+          }
+          output.write("\n");
+        }
+        readline.prompt();
+        continue;
       }
       if (!message) {
         readline.prompt();
